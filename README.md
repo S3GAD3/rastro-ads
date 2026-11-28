@@ -1,142 +1,112 @@
 # RASTRO-ADS
 
-RASTRO-ADS es una extensión para navegadores Chromium que ayuda a documentar indicios técnicos de monetización, analítica y publicidad en una página web. Su objetivo es que un investigador, aunque no sea especialista en tecnología publicitaria, pueda localizar identificadores útiles, entender qué significan y preparar una solicitud oficial dirigida al proveedor adecuado.
+Extensión de navegador para documentar indicios de monetización publicitaria y etiquetas de medición durante investigaciones OSINT. Analiza la pestaña elegida por el investigador, cruza identificadores con `ads.txt` y `sellers.json`, y genera informes y paquetes de evidencia con SHA-256.
 
-**Versión:** 0.7.0  
-**Autor:** S3GAD3  
-**Licencia:** MIT
+Autor: **S3GAD3**  
+Versión: **0.8.0**
 
-> RASTRO-ADS no identifica por sí sola a una persona. Obtiene pivotes técnicos que pueden permitir a una autoridad competente solicitar a Google, Meta, TikTok, Microsoft u otro proveedor los datos que conserve y que legalmente pueda facilitar.
->
-> Puede descargarla en el apartado "releases": https://github.com/S3GAD3/rastro-ads/releases
+## Capacidades
 
-## Qué problema resuelve
-
-Una web puede mostrar anuncios o cargar etiquetas de medición sin revelar públicamente quién la administra. Esas integraciones suelen contener identificadores asignados por plataformas externas. RASTRO-ADS los reúne, conserva su procedencia y los separa según su valor investigativo:
-
-| Hallazgo | Ejemplo | Utilidad principal |
-|---|---|---|
-| Cuenta publicitaria Google | `pub-123…`, `ca-pub-123…` | Pivote prioritario para investigar la cuenta que monetiza la web |
-| Declaración `ads.txt` | `google.com, pub-123…, DIRECT` | Relaciona públicamente el dominio con una cuenta autorizada para vender su inventario |
-| Google Analytics | `G-…`, `UA-…` | Pivote de medición y posible administración; no demuestra quién cobra |
-| Google Tag Manager | `GTM-…` | Pivote de gestión de etiquetas; puede conectar varias webs o servicios |
-| Meta Pixel | identificador numérico | Pivote ante Meta para una cuenta o activo publicitario relacionado |
-| TikTok Pixel | identificador alfanumérico | Pivote ante TikTok para una cuenta o activo publicitario relacionado |
-| Microsoft UET | identificador de etiqueta | Pivote ante Microsoft Advertising |
-| Contactos, IBAN o wallets | valor observado | Pistas OSINT que requieren validación independiente |
-
-La distinción esencial es esta: una **pub-ID** puede estar relacionada con la monetización y el pago; Analytics, GTM y los píxeles suelen acreditar medición o administración técnica, pero no deben presentarse automáticamente como identificadores del beneficiario.
-
-## Funciones
-
-- Detecta cuentas Google `pub-…`, `ca-pub-…` y `host-pub-…`.
+- Identifica cuentas Google `pub-…`, `ca-pub-…` y `host-pub-…`.
 - Distingue identificadores observados, declaraciones `DIRECT` y relaciones `RESELLER`.
 - Consulta `ads.txt`, `app-ads.txt` y el registro público `sellers.json` de Google.
-- Localiza Google Analytics, Google Tag Manager, Site Verification, Meta Pixel, TikTok Pixel, Microsoft/Bing UET, Hotjar y Yandex Metrica.
-- Conserva el origen del hallazgo: DOM, recurso, tráfico o declaración pública.
-- Ordena las pub-ID según su utilidad para investigar al posible beneficiario de la monetización.
-- Extrae contactos explícitos, IBAN válidos y candidatos a wallets como pivotes OSINT.
-- Ofrece una consulta opcional a VirusTotal usando la clave del usuario.
-- Exporta informes TXT/HTML y un paquete ZIP con manifiesto y hashes SHA-256.
-- No incorpora telemetría, servidor propio ni dependencias JavaScript de ejecución.
+- Localiza Google Analytics (GA4/UA), Google Tag Manager y Site Verification.
+- Localiza Meta Pixel, TikTok Pixel, Microsoft/Bing UET, Hotjar y Yandex Metrica.
+- Conserva la procedencia de los hallazgos: DOM, recurso, tráfico o `ads.txt`.
+- Ordena las `pub-ID` según su utilidad para solicitar a Google quién figura como titular, beneficiario y receptor de pagos.
+- Separa los identificadores de monetización de los pivotes de administración o medición: Analytics, GTM y los píxeles de Meta/TikTok no se presentan como IDs del beneficiario.
+- Extrae contactos explícitos y candidatos por patrón, IBAN válidos y wallets como pivotes OSINT.
+- Incluye una integración opcional con VirusTotal usando la clave del propio usuario.
+- Exporta informes TXT/HTML y un ZIP de evidencia con manifiesto y hashes SHA-256.
 
-## Instalación para cualquier investigador
+Los resultados son indicios técnicos. No acreditan por sí solos identidad civil, control actual de un dominio, titularidad bancaria, cobro efectivo ni importe.
 
-### Desde una versión publicada
+## Instalación manual
 
-1. Descargue `RASTRO-ADS-v0.7.0-extension.zip` desde **Releases**.
-2. Extraiga el ZIP en una carpeta estable.
-3. Abra `chrome://extensions`, `edge://extensions` o `brave://extensions`.
-4. Active **Modo de desarrollador**.
-5. Pulse **Cargar descomprimida** y seleccione la carpeta que contiene `manifest.json`.
+1. Extraiga el ZIP en una carpeta estable.
+2. Abra `chrome://extensions` en Chrome, Brave, Edge u otro navegador Chromium compatible.
+3. Active **Modo de desarrollador**.
+4. Pulse **Cargar descomprimida**.
+5. Seleccione la carpeta que contiene `manifest.json`.
 6. Fije RASTRO-ADS en la barra del navegador.
 
-También puede clonar o descargar el repositorio y cargar su carpeta raíz. No se necesita compilar ni instalar dependencias.
+## Flujo recomendado
 
-## Uso paso a paso
+1. Abra la URL que desea investigar.
+2. Abra RASTRO-ADS y pulse **Recargar y capturar**.
+3. Espere a que la insignia muestre `LISTO`.
+4. Abra de nuevo la extensión y pulse **Analizar**.
+5. Revise Resumen, Atribución, `ads.txt`, OSINT y la matriz por proveedor.
+6. Exporte el informe o genere el paquete de evidencia.
 
-1. Documente la URL, fecha, hora, zona horaria y contexto del caso.
-2. Abra la URL investigada.
-3. Abra RASTRO-ADS y pulse **Recargar y capturar**.
-4. Espere a que la insignia muestre `LISTO`.
-5. Abra de nuevo la extensión y pulse **Analizar**.
-6. Revise primero **Resumen** y **Atribución**.
-7. Compruebe `ads.txt`, los pivotes OSINT y la matriz por proveedor.
-8. Exporte el informe y, si necesita preservar artefactos, genere el paquete de evidencia.
-
-**Analizar** sin recargar examina el estado disponible, pero puede perder solicitudes de red anteriores. Para una captura reproducible se recomienda **Recargar y capturar**.
-
-## Cómo interpretar la atribución
-
-1. **Observado + DIRECT:** la cuenta apareció en la carga y el dominio la declara como relación directa. Es el pivote inicial más sólido.
-2. **Observado sin DIRECT:** apareció en la página o el tráfico, pero falta una declaración directa coincidente.
-3. **DIRECT no observado:** el dominio la declara, aunque no apareció durante esa captura. Puede ser una integración inactiva, condicionada o histórica.
-4. **RESELLER:** normalmente indica intermediación. No debe atribuirse al editor o beneficiario sin corroboración.
-
-Varias apariciones del mismo identificador no equivalen necesariamente a varias fuentes independientes. Revise siempre la procedencia y el contexto original.
-
-## Qué pedir a cada proveedor
-
-La pestaña **Oficial** genera orientación adaptable. Siempre que exista habilitación legal, competencia, necesidad y proporcionalidad, puede valorarse solicitar:
-
-- identificación de la cuenta asociada al identificador y sus IDs internos;
-- datos de alta, verificación y cambios relevantes;
-- contactos y medios de recuperación;
-- administradores, usuarios autorizados y cuentas o activos relacionados;
-- métodos y beneficiarios de pago, perfil de pagos, transacciones e importes;
-- fechas de acceso, direcciones IP y dispositivos dentro del periodo investigado;
-- conservación urgente de datos, cuando proceda;
-- explicación técnica de la relación entre el identificador aportado y la cuenta.
-
-Para Google, una pub-ID es normalmente el pivote de monetización prioritario. Analytics y GTM son complementarios. Para Meta, TikTok y Microsoft, el píxel o etiqueta permite pedir la cuenta publicitaria o empresarial relacionada y sus administradores. La disponibilidad depende del proveedor, producto, periodo, jurisdicción y política de conservación.
-
-Incluya el identificador exacto, URL, dominio, fecha/hora con zona, forma de observación y periodo relevante. Revise y adapte siempre el texto generado: RASTRO-ADS no crea por sí misma un requerimiento jurídico válido.
-
-## Valor probatorio y límites
-
-Los resultados son **indicios técnicos**, no una conclusión automática. No demuestran por sí solos identidad civil, control actual del dominio, titularidad bancaria, cobro efectivo, importe obtenido o vigencia de la relación.
-
-Corrobore con otras fuentes y conserve la cadena de custodia conforme a sus procedimientos. Los hashes SHA-256 permiten detectar cambios posteriores, pero no acreditan por sí solos autoría, autenticidad, licitud de obtención o fecha real. La extensión no aplica firma digital ni sello de tiempo cualificado.
-
-La guía [Guía del investigador](docs/GUIA-DEL-INVESTIGADOR.md) explica la técnica, el flujo de trabajo y los errores de interpretación más frecuentes.
-
-## Paquete de evidencia
-
-El ZIP de evidencia puede incluir DOM, metadatos, tráfico disponible, declaraciones públicas, resultados, notas y advertencias. `manifest.json` relaciona cada archivo con su SHA-256 y `manifest.sha256` permite verificar el manifiesto. El `ads.txt` completo se conserva aparte del resumen interpretado.
+**Analizar** también funciona sin recarga, pero solo examina el estado ya disponible y puede no recuperar peticiones que se produjeron antes de iniciar la captura.
 
 ## Privacidad y permisos
 
-La captura se activa para la pestaña cuya recarga inicia expresamente el usuario. RASTRO-ADS no captura cabeceras HTTP, cookies, contraseñas ni contenido de autenticación. No transmite las investigaciones a un servidor del autor.
+La captura se activa únicamente para la pestaña cuya recarga inicia expresamente el investigador. RASTRO-ADS no captura cabeceras HTTP, cookies ni contenidos de autenticación. No incorpora telemetría ni transmite investigaciones a un servidor del autor.
 
-El permiso de sitios es amplio porque una página puede cargar publicidad y píxeles desde muchos dominios y porque se consultan archivos públicos relacionados con el objetivo. Use un perfil dedicado, cierre sesiones personales y no analice páginas con datos privados ajenos salvo autorización. Consulte [PRIVACY.md](PRIVACY.md).
+El permiso amplio de sitios es necesario para observar, desde la pestaña investigada, recursos publicitarios servidos por dominios de terceros y para consultar el archivo público `ads.txt` del objetivo. Consulte [PRIVACY.md](PRIVACY.md) para conocer el tratamiento detallado.
 
 ## VirusTotal
 
-La integración es opcional y no incluye una API key. El dominio solo se envía a VirusTotal cuando el usuario activa la función e inicia la consulta. La API pública gratuita tiene límites y restricciones, entre ellas la prohibición de usarla en productos comerciales y en ciertos flujos profesionales. Cada organización debe disponer de una modalidad compatible. RASTRO-ADS no concede derechos de uso sobre ese servicio.
+La integración es opcional y no incluye ninguna clave. Cada usuario debe aportar una API key cuya licencia y modalidad permitan su caso de uso. La API pública de VirusTotal tiene límites y restricciones, entre ellas restricciones para productos comerciales y determinados flujos profesionales. RASTRO-ADS no concede derechos de uso sobre ese servicio.
 
-## Desarrollo y comprobación
+## Informes y solicitudes oficiales
 
-Node.js solo es necesario para las pruebas; la extensión no lo usa en el navegador.
+La pestaña **Oficial** y los informes ofrecen una ficha técnica para ayudar a identificar el recurso y las categorías que podrían valorarse en una solicitud al proveedor. No generan un requerimiento jurídico ni sustituyen la determinación de:
+
+- base jurídica y autoridad competente;
+- necesidad y proporcionalidad;
+- periodo temporal;
+- jurisdicción y cauce de cooperación;
+- disponibilidad y conservación de los datos.
+
+Las orientaciones emplean la fórmula «si existen, se conservan y existe habilitación legal». Deben revisarse antes de incorporarlas a una actuación oficial.
+
+## Integridad de la evidencia
+
+El paquete ZIP puede incluir DOM, metadatos, tráfico disponible, declaraciones públicas, resultados, notas y advertencias. `manifest.json` relaciona cada archivo con su SHA-256 y `manifest.sha256` permite comprobar el propio manifiesto.
+
+El informe interpretado solo incorpora las líneas prioritarias de `ads.txt`. El archivo completo se conserva aparte en el paquete de evidencia, junto con `resultados/ads-prioritarios.txt`.
+
+Los hashes permiten detectar modificaciones posteriores; no acreditan por sí solos autoría, autenticidad, licitud de obtención o fecha real. La extensión no aplica firma digital ni sello de tiempo cualificado.
+
+## Desarrollo
+
+El proyecto no utiliza dependencias de ejecución ni código remoto. Para una comprobación mínima:
 
 ```bash
-npm test
-npm run check
+for f in background.js content.js popup.js src/lib/*.js; do node --check "$f"; done
 ```
 
-```text
-manifest.json          Configuración Manifest V3
-background.js          Captura limitada de tráfico y estado de sesión
-content.js             Observación del documento y recursos
-popup.*                Interfaz, análisis y exportación
-src/lib/               Parsers y utilidades sin dependencias externas
-tests/                 Pruebas automatizadas
-docs/                  Guías de investigación y publicación
-```
+Pruebe siempre en páginas propias o respecto de las que esté autorizado a realizar la investigación.
 
-Lea [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) y la [lista de publicación](docs/PUBLICACION-EN-GITHUB.md).
+## Licencia
 
-## Uso responsable, licencia y marcas
+El código de RASTRO-ADS se distribuye bajo licencia MIT. Las marcas, API, servicios, especificaciones y datos de terceros conservan sus propios términos. Consulte [LICENSE](LICENSE) y [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Utilice la herramienta en páginas públicas, sistemas propios o escenarios autorizados. Respete la legislación, las normas de su organización, los términos de los servicios y los derechos de terceros. No la use para acceder a cuentas, obtener credenciales, eludir controles o interferir con servicios.
+## Novedades de la versión 0.8.0
 
-El código y documentación originales se distribuyen bajo [licencia MIT](LICENSE). Los servicios, marcas, especificaciones y datos de terceros conservan sus propios términos. Google, Meta, TikTok, Microsoft, IAB Tech Lab y VirusTotal no patrocinan, certifican ni mantienen el proyecto. Consulte [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Resumen de cobertura.** Muestra el modo de adquisición, los marcos examinados, el número de registros de tráfico conservados y las incidencias de las fuentes consultadas. El tráfico se agrupa por método y URL y conserva hasta 250 registros.
+- **Atribución más precisa.** Un registro que solo aparece en ads.txt queda como declaración. La valoración contrasta los dominios por límites de etiqueta DNS y distingue vendedores confidenciales, vendedores con nombre público y declaraciones DIRECT/RESELLER contradictorias.
+- **Matriz y procedencia.** El HTML y el CSV reúnen los indicadores por proveedor. Cada fila identifica la cuenta o etiqueta, su utilidad, la declaración asociada y la evidencia disponible. Los identificadores exclusivos de marcos descartados se conservan en el apartado de marcos.
+- **Operativa.** El panel tiene mayor anchura. Nueva investigación limpia también los campos de actuación, las notas, los filtros y los resultados visibles. El análisis reutiliza la clasificación de cuentas y el índice de vendedores.
+
+### Qué exportar
+
+| Salida | Uso |
+| --- | --- |
+| TXT | Incorporar la lectura técnica, la adquisición y las limitaciones a unas diligencias. |
+| HTML | Revisar el informe sin conexión, navegar por sus secciones y examinar la matriz con su procedencia. Para PDF, abrir el HTML y elegir **Imprimir → Guardar como PDF**. |
+| CSV | Comparar indicadores en Excel o LibreOffice. Usa UTF-8 con BOM y punto y coma. Cada fila incluye URL del objetivo y hora UTC del análisis. |
+| ZIP de evidencia | Conservar los artefactos seleccionados y verificar sus hashes. Al marcar **Resultados y conclusiones** se incluyen el HTML, el TXT, la matriz CSV y los resultados JSON. |
+
+Los nombres de las tres exportaciones individuales incluyen dominio y fecha/hora UTC. En **Evidencia**, active **Perfil España/UE** si desea incorporar los campos de actuación al TXT, al HTML y al manifiesto. Para incluir las notas, marque su casilla. El SHA-256 del ZIP se muestra completo después de generarlo.
+
+### Lectura de un resultado
+
+Si la misma pub-ID aparece en el tráfico y en una línea DIRECT, la matriz la sitúa en prioridad 1. Compruebe la URL o el elemento de origen y la línea concreta de ads.txt. Si aparece también como RESELLER, revise la contradicción antes de atribuir una relación. Un píxel de Meta o un contenedor GTM sirven para comparar administración o medición entre sitios. Identificar al receptor de pagos requiere corroboración adicional.
+
+El DOM del ZIP corresponde al momento de exportar y lleva su propia fecha. El informe describe el análisis anterior. La disponibilidad de tráfico depende de la captura, la vida del proceso de la extensión, el consentimiento y los recursos cargados por el sitio.
+
+Creado por **S3GAD3**.
