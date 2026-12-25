@@ -30,6 +30,10 @@ Los resultados son indicios técnicos. No acreditan por sí solos identidad civi
 5. Seleccione la carpeta que contiene `manifest.json`.
 6. Fije RASTRO-ADS en la barra del navegador.
 
+**Actualizar.** Exporte antes el trabajo pendiente. Descargue el ZIP nuevo desde [Releases](https://github.com/S3GAD3/rastro-ads/releases), sustituya el contenido de la misma carpeta por los archivos nuevos y pulse **Recargar** (↻) en la tarjeta de la extensión, en `chrome://extensions` o `edge://extensions`. Si carga la versión nueva desde otra carpeta, el navegador la trata como una extensión distinta y no verá los datos guardados por la anterior.
+
+**Desinstalar.** En `chrome://extensions` o `edge://extensions`, pulse **Quitar** en la tarjeta de la extensión. Al quitarla se borran también los datos que guarda en el navegador, así que exporte antes lo que necesite conservar.
+
 ## Flujo recomendado
 
 1. Abra la URL que desea investigar.
@@ -46,6 +50,15 @@ Los resultados son indicios técnicos. No acreditan por sí solos identidad civi
 La captura se activa únicamente para la pestaña cuya recarga inicia expresamente el investigador. RASTRO-ADS no captura cabeceras HTTP, cookies ni contenidos de autenticación. No incorpora telemetría ni transmite investigaciones a un servidor del autor.
 
 El permiso amplio de sitios es necesario para observar, desde la pestaña investigada, recursos publicitarios servidos por dominios de terceros y para consultar el archivo público `ads.txt` del objetivo. Consulte [PRIVACY.md](PRIVACY.md) para conocer el tratamiento detallado.
+
+| Permiso | Para qué se usa |
+|---|---|
+| `activeTab` | Acceder a la pestaña investigada cuando el investigador abre la extensión. |
+| `tabs` | Identificar la pestaña activa y recargarla para iniciar la captura. |
+| `webRequest` | Registrar, solo en la pestaña investigada, las peticiones a dominios publicitarios y de analítica durante la captura. |
+| `scripting` | Leer en la página los identificadores de publicidad y analítica que expone su propio código. |
+| `storage` | Guardar en el navegador la captura en curso y los resultados. |
+| Acceso a todos los sitios (`<all_urls>`) | Observar recursos servidos por dominios de terceros y descargar el `ads.txt` público del sitio investigado. |
 
 ## VirusTotal
 
@@ -96,7 +109,7 @@ El código de RASTRO-ADS se distribuye bajo licencia MIT. Las marcas, API, servi
 
 | Salida | Uso |
 | --- | --- |
-| TXT | Incorporar la lectura técnica, la adquisición y las limitaciones a unas diligencias. |
+| TXT | Incorporar la lectura técnica, la adquisición y las limitaciones a un informe de investigación. |
 | HTML | Revisar el informe sin conexión, navegar por sus secciones y examinar la matriz con su procedencia. Para PDF, abrir el HTML y elegir **Imprimir → Guardar como PDF**. |
 | CSV | Comparar indicadores en Excel o LibreOffice. Usa UTF-8 con BOM y punto y coma. Cada fila incluye URL del objetivo y hora UTC del análisis. |
 | ZIP de evidencia | Conservar los artefactos seleccionados y verificar sus hashes. Al marcar **Resultados y conclusiones** se incluyen el HTML, el TXT, la matriz CSV y los resultados JSON. |
