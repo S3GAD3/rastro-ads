@@ -1,4 +1,9 @@
 # Registro de cambios
+ 
+## 0.8.0 · 28 de noviembre de 2026
+
+Nuevo logotipo RASTRO ADS. Informe HTML autónomo con índice, matriz y diseño de impresión. Exportación CSV. Correcciones de procedencia, coincidencia de dominios, limpieza entre investigaciones y campos de actuación.
+
 
 ## 0.7.0 — 2026-09-17
 

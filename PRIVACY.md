@@ -1,6 +1,6 @@
 # Política de privacidad de RASTRO-ADS
 
-Última actualización: 15 de septiembre de 2026.
+Última actualización: 28 de noviembre de 2026.
 
 ## Resumen
 
@@ -18,7 +18,7 @@ Al iniciar un análisis, la extensión puede procesar en el dispositivo:
 - archivos públicos `ads.txt`, `app-ads.txt` y registros relevantes de `sellers.json`;
 - notas introducidas voluntariamente por el usuario.
 
-RASTRO-ADS no solicita ni captura cabeceras HTTP, cookies o contraseñas. Los parámetros de URL con nombres sensibles, como tokens, claves o identificadores de sesión, se sustituyen antes de mostrarse o exportarse.
+RASTRO-ADS no solicita ni captura cabeceras HTTP, cookies o contraseñas. La extensión redacta parámetros conocidos en las URL de recursos y tráfico. El DOM probatorio, el texto de la página y la URL exacta del objetivo pueden contener datos personales o valores sensibles en origen. El DOM se captura de nuevo al generar el ZIP y lleva su propia hora UTC.
 
 ## Inicio y alcance de la captura
 

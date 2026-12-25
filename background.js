@@ -1,15 +1,4 @@
-// background.js — RASTRO-ADS 0.7.0 (service worker, Manifest V3, ES module)
-//
-// Cambios relevantes respecto a 0.4.1:
-// - El parser de sellers.json ahora es un parser incremental real (src/lib/sellersParser.js),
-//   nunca concatena el documento completo ni usa regex sobre el JSON entero.
-// - Las respuestas de VirusTotal se clasifican de forma centralizada (src/lib/vtErrors.js),
-//   distinguiendo ausencia de resultados de fallos reales del servicio, y redactando la API key.
-// - Se añade la descarga de app-ads.txt además de ads.txt.
-// - La captura de red y marcos solo permanece activa para las pestañas que el investigador
-//   inicia expresamente mediante «Recargar y capturar».
-// - No se solicitan ni conservan cabeceras HTTP, cookies o tokens de autenticación.
-
+// RASTRO ADS · adquisición de tráfico y consultas públicas
 import { parseAdsTxt } from "./src/lib/adsTxt.js";
 import { normalizeDomain } from "./src/lib/domain.js";
 import { classifyVtOutcome } from "./src/lib/vtErrors.js";
@@ -26,7 +15,7 @@ chrome.webRequest.onBeforeRequest.addListener((d) => {
   if (d.tabId < 0 || !captureSessions.has(d.tabId) || (!AD_HOSTS.test(d.url) && !/(?:ca-)?(?:host-)?pub-\d{10,20}/i.test(d.url))) return;
   const list = traffic.get(d.tabId) || [];
   const safeUrl = redactUrl(d.url);
-  if (!list.some(x => x.url === safeUrl)) {
+  if (!list.some(x => x.url === safeUrl && x.method === d.method)) {
     list.push({ url: safeUrl, method: d.method, type: d.type, statusCode: null, initiator: d.initiator || null, requestId: d.requestId, timeStamp: d.timeStamp || Date.now() });
   }
   traffic.set(d.tabId, list.slice(-250));
@@ -124,7 +113,7 @@ async function lookupGoogleSellers(ids, { signal } = {}) {
       const reader = response.body.getReader();
       try {
         while (true) {
-          if (matches.size >= targets.size) break;
+          if (matches.size >= targets.size) { parser.stopped = true; break; }
           const { done, value } = await reader.read();
           if (done) break;
           parser.pushBytes(value);
@@ -209,7 +198,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!captureSessions.has(tabId)) return sendResponse({ ok: false, ignored: true });
       tabFrames.set(sender.frameId ?? 0, { frameId: sender.frameId ?? 0, parentFrameId: sender.parentFrameId ?? -1, url: sender.url || msg.data?.url || "", data: msg.data });
       frames.set(tabId, tabFrames);
-      if (captureSessions.has(tabId)) chrome.action.setBadgeText({ tabId, text: "LISTO" });
+      
       return sendResponse({ ok: true });
     }
     if (msg.type === "GET_FRAMES") return sendResponse({ items: [...(frames.get(msg.tabId)?.values() || [])] });
@@ -220,19 +209,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await chrome.tabs.reload(msg.tabId, { bypassCache: true });
       return sendResponse({ ok: true });
     }
-    if (msg.type === "CAPTURE_READ") {
-      captureSessions.delete(msg.tabId); traffic.delete(msg.tabId); frames.delete(msg.tabId);
-      await chrome.action.setBadgeText({ tabId: msg.tabId, text: "" });
-      return sendResponse({ ok: true });
-    }
-    if (msg.type === "STOP_CAPTURE") {
+    if (msg.type === "CAPTURE_READ" || msg.type === "STOP_CAPTURE") {
       captureSessions.delete(msg.tabId); traffic.delete(msg.tabId); frames.delete(msg.tabId);
       await chrome.action.setBadgeText({ tabId: msg.tabId, text: "" });
       return sendResponse({ ok: true });
     }
     if (msg.type === "FETCH_ADSTXT") return sendResponse(await fetchDeclarationFile(msg.domain, "ads.txt"));
     if (msg.type === "FETCH_APPADSTXT") return sendResponse(await fetchDeclarationFile(msg.domain, "app-ads.txt"));
-    if (msg.type === "LOOKUP_SELLERS") return sendResponse(await lookupGoogleSellers(msg.ids || []));
+    if (msg.type === "LOOKUP_SELLERS") return sendResponse(await lookupGoogleSellers(msg.ids || [], { signal: AbortSignal.timeout(30000) }));
     if (msg.type === "VT_ENRICH") return sendResponse(await enrichVirusTotal(msg.domain, msg.apiKey));
     sendResponse({ error: "Solicitud desconocida" });
   })().catch(e => sendResponse({ error: e.message, technicalError: String(e?.stack || e.message).slice(0, 500) }));

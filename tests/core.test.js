@@ -63,3 +63,32 @@ test("ZIP propio se relee y rechaza corrupción CRC", () => {
   corrupt[corrupt.indexOf("h".charCodeAt(0), 30)] ^= 1;
   assert.throws(() => readZipEntries(corrupt), /CRC-32/);
 });
+
+import { indicatorCsv, indicatorRows, htmlReport } from "../src/lib/reportExport.js";
+import { isSameOrSubdomain } from "../src/lib/domain.js";
+
+test("DIRECT sin observación queda solo declarado y conserva la línea en el CSV", () => {
+  const id = "pub-2222222222222222";
+  const providerFindings = buildProviderFindings({adsRows:[{line:8,system:"google.com",sellerId:id,relationship:"DIRECT"}]});
+  assert.equal(providerFindings[0].observed, false);
+  const report = { page:{url:"https://editor.test/"}, analyzedAt:"2026-11-28", providerFindings };
+  const rows = indicatorRows(report, {direct:[id], observed:[], reseller:[]});
+  assert.match(rows[0][0], /Solo declarado/);
+  assert.match(indicatorCsv(rows,report), /Línea 8: DIRECT/);
+  assert.equal(isSameOrSubdomain("falsoeditor.test","editor.test"), false);
+  assert.equal(isSameOrSubdomain("ads.editor.test","editor.test"), true);
+});
+
+test("un marco descartado no se incorpora como fuente aceptada", () => {
+  const f = buildProviderFindings({page:{frameFindings:[{category:"TERCERO_NO_ATRIBUIBLE",publisherIds:["pub-1234567890123456"]},{category:"IFRAME_PUBLICITARIO",url:"https://ads.doubleclick.net/",publisherIds:["pub-2234567890123456"]}]}});
+  assert.equal(f.length, 1);
+  assert.equal(f[0].sources[0].kind, "frame");
+});
+
+test("HTML autocontenido escapa datos y CSV neutraliza fórmulas y comillas", () => {
+  const report = {page:{url:"https://editor.test/"},analyzedAt:"2026-11-28"};
+  const html = htmlReport({report,rows:[],sections:[["Datos","<script>alert(1)</script>"]],logo:"data:image/jpeg;base64,AA",confidence:{label:"MEDIA",paragraphs:[]}});
+  assert.doesNotMatch(html, /<script>/i);
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(indicatorCsv([['=1+"4"']],report), /"'=1\+""4"""/);
+});

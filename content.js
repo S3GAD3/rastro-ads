@@ -87,7 +87,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
 // el service worker confirma que esta pestaña tiene una captura activa antes de ejecutar detect().
 try {
   chrome.runtime.sendMessage({ type: "IS_CAPTURE_ACTIVE" }, response => {
-    if (chrome.runtime.lastError || !response?.active) return;
+    if (chrome.runtime.lastError || !response?.active || window.self === window.top) return;
     try { chrome.runtime.sendMessage({ type: "FRAME_SCAN", data: detect() }); } catch (_e) { /* marco desmontado */ }
   });
 } catch (_e) { /* el frame puede haberse desmontado antes de consultar */ }

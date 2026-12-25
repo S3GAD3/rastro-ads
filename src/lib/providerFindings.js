@@ -11,7 +11,8 @@ function add(map, provider, type, value, source) {
   if (!value) return;
   const normalized = type === "publisher" ? cleanPub(value) : String(value);
   const key = `${provider}|${type}|${normalized}`;
-  const item = map.get(key) || { provider, type, value: normalized, observed: true, confidence: "medium", sources: [] };
+  const item = map.get(key) || { provider, type, value: normalized, observed: false, confidence: "medium", sources: [] };
+  if (source.kind !== "ads.txt") item.observed = true;
   const sourceKey = `${source.kind}|${source.detail}`;
   if (!item.sources.some(s => `${s.kind}|${s.detail}` === sourceKey)) item.sources.push(source);
   const independentKinds = new Set(item.sources.map(s => s.kind));
@@ -42,6 +43,10 @@ function scanText(map, text, sourceKind, detail) {
 export function buildProviderFindings({ page = {}, traffic = [], adsRows = [] } = {}) {
   const map = new Map();
   scanText(map, page.html || "", "dom", "Documento principal");
+  for (const frame of page.frameFindings || []) {
+    if (frame.category !== "IFRAME_PUBLICITARIO") continue;
+    for (const id of frame.publisherIds || []) add(map, "Google", "publisher", id, { kind: "frame", detail: frame.url });
+  }
   for (const element of page.elements || []) {
     const detail = `Elemento <${element.tag || "desconocido"}>${element.slot ? ` · slot ${element.slot}` : ""}`;
     for (const value of matches(`${element.client || ""} ${element.host || ""}`, /(?:ca-)?(?:host-)?pub-\d{10,20}/gi)) add(map, "Google", "publisher", value, { kind: "dom", detail });

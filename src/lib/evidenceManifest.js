@@ -100,6 +100,7 @@ export function buildEvidenceManifest(params) {
     warnings: [...warnings],
     files: sortedFiles
   };
+  if (params.esProfile?.activo) manifest.esProfile = { ...params.esProfile };
   if (investigator) manifest.investigator = investigator;
   return manifest;
 }

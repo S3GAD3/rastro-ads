@@ -1,3 +1,6 @@
+import { REPORT_LOGO } from "./src/lib/reportLogo.js";
+import { escapeHtml as esc, indicatorCsv, indicatorRows, htmlReport } from "./src/lib/reportExport.js";
+import { isSameOrSubdomain } from "./src/lib/domain.js";
 // popup.js — RASTRO-ADS (módulo ES)
 import { WorkModeController, wrapChromeStorageArea, MODE_EPHEMERAL, MODE_SESSION } from "./src/lib/modes.js";
 import { hashEvidenceFiles, buildEvidenceManifest, finalizeManifest, generateEvidenceId, verifyEvidenceFiles } from "./src/lib/evidenceManifest.js";
@@ -11,8 +14,7 @@ const EXT_VERSION = chrome.runtime.getManifest().version;
 
 let report = null, vtApiKey = "", rowsShown = 80, appAdsResult = null, techWarnings = [];
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const send = msg => new Promise(resolve => chrome.runtime.sendMessage(msg, resolve));
+const send = msg => chrome.runtime.sendMessage(msg);
 const tabMsg = (id, msg) => new Promise((resolve, reject) => chrome.tabs.sendMessage(id, msg, { frameId: 0 }, r => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve(r)));
 const norm = x => String(x || "").replace(/^(?:ca-)?(?:host-)?/i, "");
 const uniq = a => [...new Set(a.filter(Boolean).map(norm))];
@@ -51,7 +53,7 @@ function compactReportForSession(source) {
   page.scripts = (page.scripts || []).slice(0, 100);
   page.resources = (page.resources || []).slice(0, 150);
   page.gptSlots = (page.gptSlots || []).slice(0, 100);
-  return { ...source, page, traffic: (source.traffic || []).slice(-250) };
+  return { ...source, page, warnings: [...techWarnings], traffic: (source.traffic || []).slice(-250) };
 }
 
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
@@ -80,11 +82,7 @@ $("workMode").onchange = async () => {
   const newMode = $("workMode").value === "session" ? MODE_SESSION : MODE_EPHEMERAL;
   await modeController.setMode(newMode);
   try { await chrome.storage.session.set({ workModePreference: newMode }); } catch { /* no crítico */ }
-  report = null; vtApiKey = ""; appAdsResult = null; techWarnings = [];
-  resetUiAfterClear();
-  state(newMode === MODE_SESSION
-    ? "Modo SESIÓN: los datos pueden restaurarse mientras el navegador siga abierto."
-    : "Modo EFÍMERO: nada se conserva al cerrar el popup. Recomendado para investigaciones sensibles.");
+  location.reload();
 };
 
 $("newInvestigation").onclick = async () => {
@@ -93,22 +91,9 @@ $("newInvestigation").onclick = async () => {
     if (tab?.id) await send({ type: "STOP_CAPTURE", tabId: tab.id });
   } catch { /* el borrado local continúa aunque la pestaña ya no exista */ }
   await modeController.clearCurrent();
-  report = null; vtApiKey = ""; appAdsResult = null; techWarnings = [];
-  resetUiAfterClear();
-  state("Datos borrados. Lista para una nueva investigación.");
+  await chrome.storage.session.set({ workModePreference: modeController.mode });
+  location.reload();
 };
-
-function resetUiAfterClear() {
-  $("target").textContent = "—";
-  $("assessment").innerHTML = ""; $("assessment").className = "empty"; $("assessment").textContent = "Análisis pendiente.";
-  $("exportTxt").disabled = $("exportHtml").disabled = true;
-  $("vtKey").value = ""; $("clearKey").disabled = true; $("queryVt").disabled = true;
-  setVtStatus("Modo opcional desactivado.", "neutral");
-  $("evidenceStatus").textContent = "Sin generar."; $("evidenceStatus").className = "status neutral";
-  $("osintNotice").textContent = "No analizado."; $("osintNotice").className = "empty";
-  for (const id of ["providerFindings", "providerRequests", "monetizationLeads"]) { $(id).innerHTML = ""; $(id).className = "empty"; $(id).textContent = "No analizado."; }
-  for (const id of ["osintAnalytics", "osintWallets", "osintContactsHigh", "osintContactsPattern"]) { $(id).innerHTML = ""; $(id).className = "empty"; $(id).textContent = "No analizado."; }
-}
 
 async function restoreFromMode() {
   try {
@@ -117,7 +102,7 @@ async function restoreFromMode() {
   } catch { /* nada guardado */ }
   try {
     const saved = await modeController.get("lastReport");
-    if (saved) { report = saved; render(); state("Mostrando el último análisis de esta sesión. Pulse Analizar para actualizar."); }
+    if (saved) { report = saved; techWarnings = saved.warnings || []; render(); state("Mostrando el último análisis de esta sesión. Pulse Analizar para actualizar."); }
   } catch { /* nada guardado */ }
   $("queryVt").disabled = !(vtApiKey && report);
 }
@@ -125,34 +110,46 @@ async function restoreFromMode() {
 // ---------------------------------------------------------------------------
 // Clasificación y fusión de marcos (lógica heredada de 0.4.1, sin cambios de comportamiento)
 // ---------------------------------------------------------------------------
+const classCache = new WeakMap();
 function classifications() {
+  if (classCache.has(report)) return classCache.get(report);
   const rows = report?.ads?.parsed?.rows || [], google = rows.filter(r => /(^|\.)google\.com$/i.test(r.system));
   const page = uniq(report?.page?.publisherIds || []), traffic = uniq((report?.traffic || []).flatMap(x => [...x.url.matchAll(/(?:ca-)?(?:host-)?pub-\d{10,20}/gi)].map(m => m[0])));
-  return { rows, google, page, traffic, observed: uniq([...page, ...traffic]), direct: uniq(google.filter(r => r.relationship === "DIRECT").map(r => r.sellerId)), reseller: uniq(google.filter(r => r.relationship === "RESELLER").map(r => r.sellerId)) };
+  const result = { rows, google, page, traffic, observed: uniq([...page, ...traffic]), direct: uniq(google.filter(r => r.relationship === "DIRECT").map(r => r.sellerId)), reseller: uniq(google.filter(r => r.relationship === "RESELLER").map(r => r.sellerId)) };
+  if (report) classCache.set(report, result);
+  return result;
 }
+function namedSeller(id) { const s = sellerFor(id); return s && !s.confidential && s.name && s.name !== "No publicado"; }
 function monetizationLeads() {
   const c = classifications();
   const primary = c.observed.filter(id => c.direct.includes(id));
   const observedOnly = c.observed.filter(id => !c.direct.includes(id));
   const declaredOnly = c.direct.filter(id => !c.observed.includes(id));
-  const declaredResolved = declaredOnly.filter(id => sellerFor(id));
-  const declaredUnresolved = declaredOnly.filter(id => !sellerFor(id));
+  const declaredResolved = declaredOnly.filter(id => namedSeller(id));
+  const declaredUnresolved = declaredOnly.filter(id => !namedSeller(id));
   const conflicts = (report?.providerFindings || []).filter(f => f.provider === "Google" && f.type === "publisher" && f.relationshipConflict).map(f => f.value);
   return { primary, observedOnly, declaredResolved, declaredUnresolved, conflicts };
 }
 function sourceKinds(finding) {
-  const labels = { dom: "DOM", resource: "recursos", network: "tráfico", "ads.txt": "ads.txt" };
+  const labels = { dom: "DOM", resource: "recursos", network: "tráfico", frame: "marco publicitario", "ads.txt": "ads.txt" };
   return [...new Set((finding.sources || []).map(s => labels[s.kind] || s.kind))];
 }
 function mergeFrames(top, items) {
   const list = (items || []).map(x => x?.data ? x : { frameId: null, url: x?.url || "", data: x }).filter(x => x?.data && x.frameId !== 0 && x.data.url !== top.url);
-  const excluded = /recaptcha|\/consent|consent\.|cmp\.|privacy|accounts\.google|\/signin|\/login/i, adframe = /doubleclick|googlesyndication|googleadservices|adservice\.|amazon-adsystem|criteo|rubiconproject|openx|pubmatic|adnxs|smartadserver|adform|taboola|outbrain|yieldmo|triplelift|sharethrough/i;
-  const findings = list.map(x => { const url = x.url || x.data.url || "", category = excluded.test(url) ? "DESCARTADO_TECNICO" : adframe.test(url) ? "IFRAME_PUBLICITARIO" : "TERCERO_NO_ATRIBUIBLE"; return { frameId: x.frameId, url, category, publisherIds: uniq(x.data.publisherIds || []) }; });
+  const excluded = /recaptcha|\/consent|consent\.|cmp\.|privacy|accounts\.google|\/signin|\/login/i;
+  const adframe = /(?:^|\.)(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.com|amazon-adsystem\.com|criteo\.(?:com|net)|rubiconproject\.com|openx\.net|pubmatic\.com|adnxs\.com|smartadserver\.com|adform\.net|taboola\.com|outbrain\.com|yieldmo\.com|triplelift\.com|sharethrough\.com)$/i;
+  const findings = list.map(x => { const url = x.url || x.data.url || "", category = excluded.test(url) ? "DESCARTADO_TECNICO" : adframe.test(new URL(url, top.url).hostname) ? "IFRAME_PUBLICITARIO" : "TERCERO_NO_ATRIBUIBLE"; return { frameId: x.frameId, url, category, publisherIds: uniq(x.data.publisherIds || []) }; });
   const accepted = findings.filter(x => x.category === "IFRAME_PUBLICITARIO").flatMap(x => x.publisherIds);
-  const data = list.map(x => x.data);
+  const data = list.filter((_, i) => findings[i].category === "IFRAME_PUBLICITARIO").map(x => x.data);
   return { ...top, publisherIds: uniq([...(top.publisherIds || []), ...accepted]), elements: [...(top.elements || []), ...data.flatMap(x => x.elements || [])].slice(0, 250), scripts: [...new Set([...(top.scripts || []), ...data.flatMap(x => x.scripts || [])])].slice(0, 250), resources: [...new Set([...(top.resources || []), ...data.flatMap(x => x.resources || [])])].slice(0, 350), technologies: [...new Set([...(top.technologies || []), ...data.flatMap(x => x.technologies || [])])], gptSlots: [...(top.gptSlots || []), ...data.flatMap(x => x.gptSlots || [])].slice(0, 150), frameFindings: findings, frameCount: 1 + list.length };
 }
-function sellerFor(id) { return (report?.sellers?.matches || []).find(s => norm(s.sellerId) === norm(id)); }
+const sellerIndexes = new WeakMap();
+function sellerFor(id) {
+  const sellers = report?.sellers;
+  if (!sellers) return;
+  if (!sellerIndexes.has(sellers)) sellerIndexes.set(sellers, new Map((sellers.matches || []).map(s => [norm(s.sellerId), s])));
+  return sellerIndexes.get(sellers).get(norm(id));
+}
 function sellerLine(id, source) { const s = sellerFor(id), observed = classifications().observed.includes(norm(id)); return `<div class="seller ${s?.confidential ? "conf" : ""}"><b><code>${esc(norm(id))}</code>${observed ? '<span class="badge observed">OBSERVADO</span>' : ""}</b><span>${s ? `${esc(s.confidential ? "Titular confidencial" : s.name)} · ${esc(s.domain)} · ${esc(s.sellerType)}` : "Titular no resuelto públicamente"}${source ? ` · ${esc(source)}` : ""}</span></div>`; }
 /**
  * Calcula el nivel de confianza como datos estructurados (no HTML), para que tanto el popup
@@ -161,8 +158,8 @@ function sellerLine(id, source) { const s = sellerFor(id), observed = classifica
  * un número, quedaran pegados a la etiqueta al exportar: "CONFIANZA MEDIA-ALTA1 cuenta(s)...").
  */
 function assessConfidence() {
-  const c = classifications(), host = new URL(report.page.url).hostname.replace(/^www\./, ""), strong = c.observed.filter(id => c.direct.includes(id) && sellerFor(id));
-  const domainMatch = strong.filter(id => (sellerFor(id)?.domain || "").replace(/^www\./, "").includes(host));
+  const c = classifications(), host = new URL(report.page.url).hostname.replace(/^www\./, ""), strong = c.observed.filter(id => c.direct.includes(id) && namedSeller(id) && !c.reseller.includes(id));
+  const domainMatch = strong.filter(id => isSameOrSubdomain(sellerFor(id)?.domain, host));
   if (domainMatch.length) return {
     className: "high", label: "CONFIANZA ALTA",
     paragraphs: [`Identificadores observados, declarados como DIRECT y con titular público relacionado con el dominio: ${domainMatch.map(norm).join(", ")}.`],
@@ -196,7 +193,6 @@ function conclusion() {
 async function analyze() {
   let analyzedTabId = null;
   $("analyze").disabled = true; state("Analizando código, tráfico y declaraciones públicas…", "busy");
-  techWarnings = [];
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id || !/^https?:/.test(tab.url || "")) throw new Error("Abra una página HTTP o HTTPS.");
@@ -208,8 +204,9 @@ async function analyze() {
     page = mergeFrames(page, frameData?.items || []);
     page.gptSlots = [...(page.gptSlots || []), ...(runtimeProbe.gptSlots || [])].slice(0, 150);
     page.technologies = [...new Set([...(page.technologies || []), ...(runtimeProbe.technologies || [])])];
-    const u = new URL(tab.url);
+    const u = new URL(page.url);
     const ads = await send({ type: "FETCH_ADSTXT", domain: u.hostname });
+    techWarnings = [];
     if (!ads.ok) techWarnings.push(`No se pudo obtener ads.txt: ${ads.error || `HTTP ${ads.status}`}`);
     const traffic = net?.items || [];
     report = { page, traffic, ads, sellers: { matches: [] }, osint: extractOsintSignals(page.html || ""), providerFindings: buildProviderFindings({ page, traffic, adsRows: ads?.parsed?.rows || [] }), acquisitionMode: captureStatus?.active ? "reload_capture" : "immediate", analyzedAt: new Date().toISOString(), version: EXT_VERSION, virusTotal: null, tabId: tab.id };
@@ -242,18 +239,19 @@ async function prepareCapture() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id || !/^https?:/.test(tab.url || "")) throw new Error("Abra una página HTTP o HTTPS.");
     state("La página se recargará y el popup se cerrará: es normal. Espere a LISTO, vuelva a abrir RASTRO-ADS y pulse Analizar.", "busy");
-    setTimeout(async () => {
-      await send({ type: "RELOAD_CAPTURE", tabId: tab.id });
-      window.close();
-    }, 600);
+    const result = await send({ type: "RELOAD_CAPTURE", tabId: tab.id });
+    if (!result?.ok) throw new Error(result?.error || "No se pudo iniciar la captura.");
+    window.close();
   } catch (e) { state(e.message, "error"); }
 }
 async function fetchAppAds() {
   if (!report) { $("appAdsResult").textContent = "Analice primero una página."; return; }
   $("fetchAppAds").disabled = true;
   try {
-    const host = new URL(report.page.url).hostname;
+    const target = report;
+    const host = new URL(target.page.url).hostname;
     const r = await send({ type: "FETCH_APPADSTXT", domain: host });
+    if (target !== report) return;
     appAdsResult = r;
     if (!r.ok) { $("appAdsResult").className = "empty"; $("appAdsResult").textContent = `No disponible (${r.error || "HTTP " + r.status}).`; }
     else {
@@ -264,7 +262,7 @@ async function fetchAppAds() {
         ? `<div class="row"><b>${rows.length} relación(es) declaradas</b></div>` + rows.slice(0, 30).map(row => `<div class="row"><code>${esc(row.system)}, ${esc(row.sellerId)}, ${esc(row.relationship)}</code></div>`).join("")
         : '<span class="empty">app-ads.txt disponible pero sin relaciones interpretables.</span>';
     }
-  } finally { $("fetchAppAds").disabled = false; }
+  } catch (e) { $("appAdsResult").textContent = e.message; } finally { $("fetchAppAds").disabled = false; }
 }
 
 // ---------------------------------------------------------------------------
@@ -276,14 +274,16 @@ function render() {
   $("target").textContent = p.url;
   $("mObserved").textContent = c.observed.length; $("mDirect").textContent = c.direct.length; $("mReseller").textContent = c.reseller.length;
   $("mRows").textContent = c.rows.length; $("mAllDirect").textContent = c.rows.filter(r => r.relationship === "DIRECT").length; $("mAllReseller").textContent = c.rows.filter(r => r.relationship === "RESELLER").length;
+  $("assessment").className = "";
   $("assessment").innerHTML = conclusion();
   const leads = monetizationLeads();
   const leadRows = [];
-  for (const id of leads.primary) leadRows.push(`<div class="row"><b><span class="badge direct">PRIORIDAD 1</span> OBSERVADO + DIRECT</b><code>${esc(id)}</code><span>${esc(sellerFor(id)?.name || "Titular no publicado")} · ID idónea para pedir cuenta, beneficiario y pagos a Google.</span></div>`);
+  const notices = [leads.declaredUnresolved.length && ("DIRECT sin observación ni titular público: " + leads.declaredUnresolved.length), leads.conflicts.length && ("Declaración DIRECT y RESELLER para el mismo ID: " + leads.conflicts.join(", "))].filter(Boolean);
+  for (const id of leads.primary) leadRows.push(`<div class="row"><b><span class="badge direct">PRIORIDAD 1</span> OBSERVADO + DIRECT</b><code>${esc(id)}</code><span>${esc(sellerFor(id)?.name || "Titular no publicado")} · Referencia de cuenta para contrastar con Google.</span></div>`);
   for (const id of leads.observedOnly) leadRows.push(`<div class="row"><b><span class="badge observed">PRIORIDAD 2</span> OBSERVADO, NO DIRECT</b><code>${esc(id)}</code><span>Incluir con su evidencia de origen y pedir a Google que determine la cuenta y su relación con el dominio.</span></div>`);
   for (const id of leads.declaredResolved) leadRows.push(`<div class="row"><b><span class="badge reseller">PRIORIDAD 3</span> DIRECT, NO OBSERVADO</b><code>${esc(id)}</code><span>${esc(sellerFor(id)?.name || "Titular no publicado")} · Declarado por el dominio; solicitar solo si resulta pertinente al periodo investigado.</span></div>`);
   $("monetizationLeads").className = leadRows.length ? "" : "empty";
-  $("monetizationLeads").innerHTML = leadRows.length ? leadRows.join("") + (leads.declaredUnresolved.length ? `<p class="caution">Otros DIRECT no observados y sin titular público: ${leads.declaredUnresolved.length}. Se conservan en el informe/anexo.</p>` : "") + (leads.conflicts.length ? `<p class="caution">Inconsistencia: ${esc(leads.conflicts.join(", "))} aparece como DIRECT y RESELLER en ads.txt.</p>` : "") : "No se localizaron pub-ID prioritarias.";
+  $("monetizationLeads").innerHTML = (leadRows.join("") || "Sin cuentas prioritarias resueltas.") + notices.map(n => `<p class="caution">${esc(n)}</p>`).join("");
   $("tech").className = "chips"; $("tech").innerHTML = p.technologies.length ? p.technologies.map(x => `<span class="chip">${esc(x)}</span>`).join("") : '<span class="empty">No detectadas.</span>';
   $("observedIds").innerHTML = c.observed.length ? c.observed.map(id => sellerLine(id, c.page.includes(id) ? (c.traffic.includes(id) ? "HTML y tráfico" : "HTML") : "Tráfico")).join("") : '<span class="empty">Ninguno. Recargue la página con la extensión activa.</span>';
   $("directIds").innerHTML = c.direct.length ? c.direct.map(id => sellerLine(id, "ads.txt DIRECT")).join("") : '<span class="empty">Ninguno.</span>';
@@ -295,6 +295,9 @@ function render() {
   $("discardedFrames").innerHTML = discarded.length ? discarded.map(x => `<div class="row"><b>${x.category === "DESCARTADO_TECNICO" ? "Técnico excluido" : "Tercero no atribuible"}</b><code>${esc(x.url)}</code>${x.publisherIds.length ? `<span>${esc(x.publisherIds.join(", "))} — no atribuidos</span>` : ""}</div>`).join("") : '<span class="empty">Ninguno.</span>';
   const meta = Object.entries(report.ads?.parsed?.meta || {}); $("adsMeta").innerHTML = meta.length ? meta.map(([k, v]) => `<div class="row"><b>${esc(k)}</b> ${esc(v)}</div>`).join("") : '<span class="empty">No se declararon OWNERDOMAIN o MANAGERDOMAIN.</span>';
   $("googleDirectRows").innerHTML = c.direct.length ? c.direct.map(id => sellerLine(id, "Cuenta directa autorizada")).join("") : '<span class="empty">No hay cuentas Google DIRECT.</span>';
+  $("coverageCard").hidden = false;
+  $("coverage").textContent = [report.acquisitionMode === "reload_capture" ? "Con recarga" : "Análisis inmediato", p.frameCount + " marco(s)", report.traffic.length + " registros de tráfico", ...techWarnings].join(" · ");
+  $("exportCsv").disabled = false;
   renderAdsRows(); renderOfficial(); renderVt(); renderOsint();
   $("exportTxt").disabled = $("exportHtml").disabled = false; $("queryVt").disabled = !vtApiKey;
 }
@@ -380,12 +383,12 @@ function officialOsintTargets() {
   if (hotjar.length) targets.push({ label: "Hotjar", provider: "Hotjar/Contentsquare (no Google)", values: hotjar, note: "Referencia un recurso de analítica asociado al sitio; no identifica al beneficiario de monetización." });
   if (yandex.length) targets.push({ label: "Yandex Metrica", provider: "Yandex (no Google)", values: yandex, note: "Referencia una propiedad de medición; la cooperación queda sujeta al cauce y jurisdicción aplicables." });
   if (o.wallets.bitcoin.length || o.wallets.ethereum.length) targets.push({ label: "Direcciones de criptomonedas", provider: "Análisis de blockchain / exchange con KYC", values: [...o.wallets.bitcoin, ...o.wallets.ethereum], note: "No hay un proveedor único que identifique al titular: requiere análisis de la cadena de bloques y, si los fondos pasaron por un exchange con verificación de identidad, solicitud a ese exchange." });
-  if (o.ibans.length) targets.push({ label: "IBAN", provider: "Entidad bancaria emisora", values: o.ibans, note: "El código de banco tras el país identifica la entidad; la solicitud de titularidad se dirige a ella." });
+  if (o.ibans.length) targets.push({ label: "IBAN", provider: "Entidad bancaria emisora", values: o.ibans, note: "Identifique la entidad según la estructura nacional del IBAN y contraste la titularidad en el periodo investigado." });
   const hc = o.contacts.highConfidence;
   if (hc.whatsapp.length) targets.push({ label: "WhatsApp (enlace explícito)", provider: "Meta Platforms (no Google)", values: hc.whatsapp, note: "WhatsApp pertenece a Meta; sigue el cauce de solicitud de Meta." });
-  if (hc.telegram.length) targets.push({ label: "Telegram (enlace explícito)", provider: "Telegram FZ-LLC (no Google)", values: hc.telegram, note: "Telegram tiene un historial de cooperación muy limitada con autoridades; valore la utilidad real de la solicitud." });
+  if (hc.telegram.length) targets.push({ label: "Telegram (enlace explícito)", provider: "Telegram FZ-LLC (no Google)", values: hc.telegram, note: "Conserve el enlace observado y delimite el periodo al valorar una solicitud al proveedor." });
   if (hc.emails.length) targets.push({ label: "Email de contacto (enlace explícito)", provider: "Según el dominio tras el @", values: hc.emails, note: "La solicitud se dirige al proveedor de correo de ese dominio (Google Workspace, Microsoft 365, hosting propio, etc.)." });
-  if (hc.phones.length) targets.push({ label: "Teléfono (enlace explícito)", provider: "Operador de telecomunicaciones", values: hc.phones, note: "La titularidad de la línea se solicita al operador correspondiente al prefijo." });
+  if (hc.phones.length) targets.push({ label: "Teléfono (enlace explícito)", provider: "Operador de telecomunicaciones", values: hc.phones, note: "Compruebe el operador de la línea en el periodo investigado antes de dirigir la solicitud." });
   return targets;
 }
 function renderOfficial() {
@@ -427,7 +430,9 @@ async function queryVt() {
   if (!report) { setVtStatus("Analice primero una página.", "bad"); return; }
   const domain = new URL(report.page.url).hostname;
   $("queryVt").disabled = true; setVtStatus(`Consultando ${domain}…`, "neutral");
-  const r = await send({ type: "VT_ENRICH", domain, apiKey: vtApiKey });
+  const target = report;
+  const r = await send({ type: "VT_ENRICH", domain, apiKey: vtApiKey }).catch(e => ({ ok: false, error: e.message }));
+  if (target !== report) return;
   report.virusTotal = r;
   if (r?.ok) {
     setVtStatus("Consulta completada.", "ok");
@@ -454,11 +459,10 @@ async function clearKey() {
 // ---------------------------------------------------------------------------
 // Informes TXT/HTML orientados a identificar cuentas y posibles beneficiarios de monetización
 // ---------------------------------------------------------------------------
-function investigatorReport() {
+function reportSections() {
   const c = classifications(), a = report.ads?.parsed || { rows: [], meta: {} }, v = report.virusTotal;
   const o = report.osint || extractOsintSignals("");
   const formatOsintList = (label, list) => list.length ? `  ${label}: ${list.join(", ")}\n` : "";
-  const hasAnyAnalytics = Object.values(o.analytics).some(l => l.length);
   const hasAnyWallet = o.wallets.bitcoin.length || o.wallets.ethereum.length || o.ibans.length;
   const hasAnyHighConfidenceContact = Object.values(o.contacts.highConfidence).some(l => l.length);
   const hasAnyPatternContact = Object.values(o.contacts.patternMatched).some(l => l.length);
@@ -471,7 +475,7 @@ function investigatorReport() {
   const providerSections = [...new Set(findings.map(f => f.provider))].map(provider => {
     const items = findings.filter(f => f.provider === provider);
     const guide = PROVIDER_GUIDANCE[provider];
-    return `${provider}\n${items.map(f => `- ${f.type}: ${f.value} | confianza técnica ${f.confidence === "high" ? "ALTA" : "MEDIA"} | fuentes independientes: ${sourceKinds(f).join(", ")}${f.relationshipConflict ? " | INCONSISTENCIA: figura como DIRECT y RESELLER" : ""}`).join("\n")}${provider !== "Google" || items.some(f => f.type !== "publisher") ? "\nNota: los identificadores de medición/analítica ayudan a identificar administradores o cuentas relacionadas, pero no son por sí solos IDs del receptor de ingresos." : ""}${guide ? `\nCautela: ${guide.caution}\nDatos que cabría valorar solicitar, si existen, se conservan y hay habilitación legal:\n${guide.request.map(x => `- ${x}`).join("\n")}` : ""}`;
+    return `${provider}\n${items.map(f => `- ${f.type}: ${f.value} | confianza técnica ${f.confidence === "high" ? "ALTA" : "MEDIA"} | procedencia: ${sourceKinds(f).join(", ")}${f.relationshipConflict ? " | INCONSISTENCIA: figura como DIRECT y RESELLER" : ""}`).join("\n")}${provider !== "Google" || items.some(f => f.type !== "publisher") ? "\nNota: los identificadores de medición/analítica ayudan a identificar administradores o cuentas relacionadas, pero no son por sí solos IDs del receptor de ingresos." : ""}${guide ? `\nCautela: ${guide.caution}\nDatos que cabría valorar solicitar, si existen, se conservan y hay habilitación legal:\n${guide.request.map(x => `- ${x}`).join("\n")}` : ""}`;
   }).join("\n\n");
   const host = new URL(report.page.url).hostname;
   const directGoogle = c.rows.filter(r => /(^|\.)google\.com$/i.test(r.system) && r.relationship === "DIRECT");
@@ -486,19 +490,18 @@ function investigatorReport() {
   const discarded = (report.page.frameFindings || []).filter(x => x.category !== "IFRAME_PUBLICITARIO");
   const conf = assessConfidence();
   const assessment = [conf.label, ...conf.paragraphs, ...(conf.caution ? [conf.caution] : [])].join("\n");
-  return `RASTRO-ADS — INFORME INTERPRETADO PARA INVESTIGACIÓN
+  const sections = [
+    ["Datos de adquisición", `RASTRO-ADS — INFORME INTERPRETADO PARA INVESTIGACIÓN
 Versión: ${report.version}
-Fecha y hora de captura (UTC): ${report.analyzedAt}
+Fecha y hora de análisis (UTC): ${report.analyzedAt}
 Dominio analizado: ${host}
 URL exacta: ${report.page.url}
 Título: ${report.page.title || "No disponible"}
 Marcos examinados: ${report.page.frameCount || 1}
-Peticiones publicitarias registradas: ${report.traffic.length}
+Registros de tráfico publicitario conservados (método y URL únicos, máximo 250): ${report.traffic.length}
 Modo de adquisición: ${acquisitionLabel}
-${trafficWarning}
-
-1. CONCLUSIÓN
-${assessment}
+${trafficWarning}`],
+    ["1. CONCLUSIÓN", `${assessment}
 
 IDs CON MAYOR UTILIDAD PARA IDENTIFICAR AL BENEFICIARIO DE LA MONETIZACIÓN
 Prioridad 1 — observadas y DIRECT: ${leads.primary.join(", ") || "Ninguna"}
@@ -507,24 +510,18 @@ Prioridad 3 — DIRECT no observadas con titular público: ${leads.declaredResol
 Otros DIRECT no observados y sin titular público: ${leads.declaredUnresolved.length}
 ${leads.conflicts.length ? `Inconsistencias DIRECT/RESELLER: ${leads.conflicts.join(", ")}` : ""}
 
-Uso recomendado: las pub-ID anteriores son las referencias que Google puede emplear para localizar cuentas de AdSense/Ad Manager y, con habilitación legal, determinar titular, perfil de pagos, beneficiario, medio de abono e historial del periodo. Los RESELLER, Analytics, GTM y píxeles de Meta/TikTok son datos de apoyo y no identifican directamente al receptor del pago.
-
-2. CÓMO INTERPRETAR LOS TÉRMINOS
-pub-ID: identificador técnico de una cuenta de editor de Google. Permite a Google localizar una cuenta, pero por sí solo no identifica a una persona, una cuenta bancaria, un pagador o un beneficiario.
+Uso recomendado: las pub-ID anteriores son las referencias que Google puede emplear para localizar cuentas de AdSense/Ad Manager y, con habilitación legal, determinar titular, perfil de pagos, beneficiario, medio de abono e historial del periodo. Los RESELLER, Analytics, GTM y píxeles de Meta/TikTok son datos de apoyo y no identifican directamente al receptor del pago.`],
+    ["2. CÓMO INTERPRETAR LOS TÉRMINOS", `pub-ID: identificador técnico de una cuenta de editor de Google. Permite a Google localizar una cuenta, pero por sí solo no identifica a una persona, una cuenta bancaria, un pagador o un beneficiario.
 OBSERVADO: el identificador apareció en el HTML, en un marco publicitario aceptado o en el tráfico de esta carga concreta. Tiene más valor técnico que una mera autorización en ads.txt.
 DIRECT: el ads.txt del dominio declara una relación directa con esa cuenta vendedora. No demuestra por sí solo que la cuenta sirviera un anuncio en esta visita ni quién recibió un pago concreto.
 RESELLER: cuenta de un intermediario autorizado para vender el inventario. No equivale al propietario de la web, al editor investigado ni al beneficiario final del pago.
 sellers.json: registro público mantenido por la plataforma publicitaria que puede asociar un seller-ID con un nombre, dominio y tipo de vendedor declarados. La ausencia de nombre puede obedecer a confidencialidad o falta de publicación.
 OWNERDOMAIN: dominio empresarial que el propio ads.txt declara como propietario del inventario.
-MANAGERDOMAIN: dominio de la entidad que declara gestionar las cuentas publicitarias del sitio.
+MANAGERDOMAIN: dominio de la entidad que declara gestionar las cuentas publicitarias del sitio.`],
+    ["3. IDENTIFICADORES PRIORITARIOS Y PROCEDENCIA", `${idLines.join("\n") || "No se localizaron identificadores Google prioritarios."}
 
-3. IDENTIFICADORES PRIORITARIOS Y PROCEDENCIA
-${idLines.join("\n") || "No se localizaron identificadores Google prioritarios."}
-
-Lectura: priorice los marcados «OBSERVADO + DIRECT». Un ID «SOLO DECLARADO DIRECT» estaba autorizado públicamente, pero no se verificó su uso en esta carga. Un observado sin DIRECT requiere corroboración adicional.
-
-4. CADENA ADS.TXT
-URL consultada: ${report.ads?.url || `https://${host}/ads.txt`}
+Lectura: priorice los marcados «OBSERVADO + DIRECT». Un ID «SOLO DECLARADO DIRECT» estaba autorizado públicamente, pero no se verificó su uso en esta carga. Un observado sin DIRECT requiere corroboración adicional.`],
+    ["4. CADENA ADS.TXT", `URL consultada: ${report.ads?.url || `https://${host}/ads.txt`}
 Relaciones totales: ${c.rows.length}
 DIRECT totales: ${c.rows.filter(r => r.relationship === "DIRECT").length}
 RESELLER totales: ${c.rows.filter(r => r.relationship === "RESELLER").length}
@@ -533,15 +530,11 @@ Google RESELLER: ${c.reseller.length}
 OWNERDOMAIN: ${a.meta?.OWNERDOMAIN || "No declarado"}
 MANAGERDOMAIN: ${a.meta?.MANAGERDOMAIN || "No declarado"}
 
-Interpretación de RESELLER: estas ${c.reseller.length} cuenta(s) Google figuran como canales de reventa autorizados. Su presencia describe la cadena comercial posible, pero no permite atribuir la web ni el cobro a sus titulares.
+Interpretación de RESELLER: estas ${c.reseller.length} cuenta(s) Google figuran como canales de reventa autorizados. Su presencia describe la cadena comercial posible, pero no permite atribuir la web ni el cobro a sus titulares.`],
+    ["5. MARCOS DESCARTADOS Y CONTROL DE FALSOS POSITIVOS", `${discarded.map(x => `${x.category} | ${x.url}${x.publisherIds?.length ? ` | IDs vistos pero NO atribuidos: ${x.publisherIds.join(", ")}` : ""}`).join("\n") || "No se descartaron marcos técnicos o de terceros."}
 
-5. MARCOS DESCARTADOS Y CONTROL DE FALSOS POSITIVOS
-${discarded.map(x => `${x.category} | ${x.url}${x.publisherIds?.length ? ` | IDs vistos pero NO atribuidos: ${x.publisherIds.join(", ")}` : ""}`).join("\n") || "No se descartaron marcos técnicos o de terceros."}
-
-Los marcos de captcha, autenticación, consentimiento y terceros no publicitarios se conservan para trazabilidad, pero sus IDs no se atribuyen al dominio investigado.
-
-6. INDICIOS OSINT ADICIONALES (más allá de la monetización publicitaria)
-Estos indicios se extraen del documento principal, recursos y tráfico disponible. Sirven como puntos de pivote hacia otras webs, incluso cuando no hay monetización publicitaria. La reutilización de un identificador es una correlación técnica compatible con administración o infraestructura común, pero también puede deberse a una agencia, plantilla, tercero o configuración antigua; siempre requiere corroboración.
+Los marcos de captcha, autenticación, consentimiento y terceros no publicitarios se conservan para trazabilidad, pero sus IDs no se atribuyen al dominio investigado.`],
+    ["6. INDICIOS OSINT ADICIONALES (más allá de la monetización publicitaria)", `Estos indicios se extraen del documento principal, recursos y tráfico disponible. Sirven como puntos de pivote hacia otras webs, incluso cuando no hay monetización publicitaria. La reutilización de un identificador es una correlación técnica compatible con administración o infraestructura común, pero también puede deberse a una agencia, plantilla, tercero o configuración antigua; siempre requiere corroboración.
 
 IDs de analítica y seguimiento:
 ${formatOsintList("Google Analytics 4", trackingByType("analytics-ga4"))}${formatOsintList("Universal Analytics", trackingByType("analytics-ua"))}${formatOsintList("Google Tag Manager", trackingByType("tag-manager"))}${formatOsintList("Meta/Facebook Pixel", findings.filter(f => f.provider === "Meta" && f.type === "pixel").map(f => f.value))}${formatOsintList("TikTok Pixel", findings.filter(f => f.provider === "TikTok" && f.type === "pixel").map(f => f.value))}${formatOsintList("Bing UET", trackingByType("uet"))}${formatOsintList("Hotjar", trackingByType("site-id"))}${formatOsintList("Yandex Metrica", trackingByType("metrica"))}${formatOsintList("Google Site Verification", trackingByType("site-verification"))}${!findings.some(f => f.type !== "publisher") ? "  Ninguno detectado.\n" : ""}
@@ -550,16 +543,10 @@ ${formatOsintList("Bitcoin", o.wallets.bitcoin)}${formatOsintList("Ethereum", o.
 Contactos — alta confianza (enlaces explícitos mailto:/tel:/wa.me/t.me, declarados por el propio sitio):
 ${formatOsintList("Email", o.contacts.highConfidence.emails)}${formatOsintList("Teléfono", o.contacts.highConfidence.phones)}${formatOsintList("WhatsApp", o.contacts.highConfidence.whatsapp)}${formatOsintList("Telegram", o.contacts.highConfidence.telegram)}${!hasAnyHighConfidenceContact ? "  Ninguno detectado.\n" : ""}
 Contactos — por patrón en texto libre (menor confianza, requiere corroborar que no sea un ejemplo o dato de terceros):
-${formatOsintList("Email", o.contacts.patternMatched.emails)}${formatOsintList("Teléfono", o.contacts.patternMatched.phones)}${!hasAnyPatternContact ? "  Ninguno detectado.\n" : ""}
-
-6.1 MATRIZ POR PROVEEDOR Y ORIENTACIÓN PARA SOLICITUDES
-${providerSections || "No se localizaron identificadores susceptibles de clasificación por proveedor."}
-
-7. VIRUSTOTAL
-${v?.ok ? `Consulta realizada. Reputación: ${v.attributes?.reputation ?? "N/D"}; detecciones maliciosas: ${v.attributes?.lastAnalysisStats?.malicious || 0}; sospechosas: ${v.attributes?.lastAnalysisStats?.suspicious || 0}.` : (v ? `No disponible: ${v.userMessage || v.error || "consulta fallida"}.` : "No utilizado. VirusTotal es opcional y no afecta al análisis de ads.txt.")}
-
-8. FICHA DE IDENTIFICACIÓN PARA UNA SOLICITUD OFICIAL A GOOGLE
-Uso exclusivo de autoridades policiales o judiciales mediante el cauce legal aplicable. Esta sección no constituye un requerimiento jurídico.
+${formatOsintList("Email", o.contacts.patternMatched.emails)}${formatOsintList("Teléfono", o.contacts.patternMatched.phones)}${!hasAnyPatternContact ? "  Ninguno detectado.\n" : ""}`],
+    ["6.1 MATRIZ POR PROVEEDOR Y ORIENTACIÓN PARA SOLICITUDES", `${providerSections || "No se localizaron identificadores susceptibles de clasificación por proveedor."}`],
+    ["7. VIRUSTOTAL", `${v?.ok ? `Consulta realizada. Reputación: ${v.attributes?.reputation ?? "N/D"}; detecciones maliciosas: ${v.attributes?.lastAnalysisStats?.malicious || 0}; sospechosas: ${v.attributes?.lastAnalysisStats?.suspicious || 0}.` : (v ? `No disponible: ${v.userMessage || v.error || "consulta fallida"}.` : "No utilizado. VirusTotal es opcional y no afecta al análisis de ads.txt.")}`],
+    ["8. FICHA DE IDENTIFICACIÓN PARA UNA SOLICITUD OFICIAL A GOOGLE", `Uso exclusivo de autoridades policiales o judiciales mediante el cauce legal aplicable. Esta sección no constituye un requerimiento jurídico.
 
 Objeto técnico aportado por RASTRO-ADS:
 - Producto a comprobar internamente por Google: AdSense, Google Ad Manager o ambos.
@@ -592,18 +579,27 @@ Categorías que cabría interesar, únicamente si existen, se conservan y existe
 - Dominios, sitios y unidades publicitarias vinculados a la cuenta durante el periodo.
 - Administradores, roles, vinculaciones y cambios relevantes.
 - Registros de acceso disponibles: IP, fecha/hora, dispositivo y agente de usuario.
-- Preservación de datos mediante petición separada cuando sea jurídicamente procedente.
+- Preservación de datos mediante petición separada cuando sea jurídicamente procedente.`],
+    ["9. LIMITACIONES PROBATORIAS", `Este informe contiene indicios OSINT y evidencia técnica de una carga concreta. No acredita por sí solo identidad civil, propiedad del medio, titularidad bancaria, percepción efectiva de pagos ni importes. ads.txt declara relaciones autorizadas; no es un registro de impresiones o pagos. Los indicios OSINT adicionales (analítica, wallets, contactos) son puntos de pivote, no prueba de titularidad: un ID de analítica puede compartirse entre una agencia y varios clientes distintos, y un contacto puede pertenecer a un intermediario. Los resultados deben preservarse, documentarse y corroborarse por otras fuentes o por respuesta oficial del proveedor.`],
+    ["10. ANEXO RESUMIDO — ADS.TXT RELEVANTE", `El ads.txt completo contiene ${c.rows.length} relaciones y se conserva como archivo independiente dentro del paquete de evidencia. Este informe muestra únicamente las líneas Google DIRECT y las líneas correspondientes a pub-ID observadas.
 
-9. LIMITACIONES PROBATORIAS
-Este informe contiene indicios OSINT y evidencia técnica de una carga concreta. No acredita por sí solo identidad civil, propiedad del medio, titularidad bancaria, percepción efectiva de pagos ni importes. ads.txt declara relaciones autorizadas; no es un registro de impresiones o pagos. Los indicios OSINT adicionales (analítica, wallets, contactos) son puntos de pivote, no prueba de titularidad: un ID de analítica puede compartirse entre una agencia y varios clientes distintos, y un contacto puede pertenecer a un intermediario. Los resultados deben preservarse, documentarse y corroborarse por otras fuentes o por respuesta oficial del proveedor.
-
-10. ANEXO RESUMIDO — ADS.TXT RELEVANTE
-El ads.txt completo contiene ${c.rows.length} relaciones y se conserva como archivo independiente dentro del paquete de evidencia. Este informe muestra únicamente las líneas Google DIRECT y las líneas correspondientes a pub-ID observadas.
-
-${c.rows.filter(r => r.relationship === "DIRECT" && /(^|\.)google\.com$/i.test(r.system) || c.observed.includes(norm(r.sellerId))).map(r => `${r.system}, ${r.sellerId}, ${r.relationship}${r.certId ? ", " + r.certId : ""}`).join("\n") || "Sin líneas prioritarias"}
-`;
+${c.rows.filter(r => r.relationship === "DIRECT" && /(^|\.)google\.com$/i.test(r.system) || c.observed.includes(norm(r.sellerId))).map(r => `${r.system}, ${r.sellerId}, ${r.relationship}${r.certId ? ", " + r.certId : ""}`).join("\n") || "Sin líneas prioritarias"}`],
+  ];
+  if (techWarnings.length) sections.push(["Advertencias técnicas", [...new Set(techWarnings)].join("\n")]);
+  if ($("esProfile").checked) {
+    const fields = [["Referencia", "esRef"], ["Unidad", "esUnit"], ["Investigador", "esInvestigator"], ["Fecha declarada", "esDate"], ["Observaciones", "esObs"]];
+    sections.push(["Datos de actuación", fields.filter(([,id]) => $(id).value.trim()).map(([name,id]) => name + ": " + $(id).value.trim()).concat(ES_DISCLAIMER, ES_LERS_NOTE).join("\n")]);
+  }
+  if ($("artNotes").checked && $("investigatorNotes").value.trim()) sections.push(["Notas del investigador", $("investigatorNotes").value.trim()]);
+  return sections;
 }
-function investigatorHtmlReport() { return `<!doctype html><html lang="es"><meta charset="utf-8"><title>Informe RASTRO-ADS</title><style>body{font:14px/1.55 Arial;max-width:1050px;margin:35px auto;color:#162b3b;padding:0 22px}h1{background:#082440;color:white;padding:20px;border-bottom:4px solid #2787be}pre{background:#f1f5f8;padding:18px;white-space:pre-wrap;word-break:break-word;border-radius:8px}.warn{border-left:5px solid #ae720d;padding:12px;background:#fff5dc}</style><h1>RASTRO-ADS<br><small>Informe interpretado para investigación</small></h1><pre>${esc(investigatorReport())}</pre><p class="warn">Indicios OSINT sujetos a corroboración. Las solicitudes oficiales requieren habilitación legal y el cauce correspondiente.</p></html>`; }
+function investigatorReport() {
+  return reportSections().map(([title, body], i) => i ? title + "\n" + body : body).join("\n\n");
+}
+function currentRows() { return indicatorRows(report, classifications()); }
+function investigatorHtmlReport() {
+  return htmlReport({ report, rows: currentRows(), sections: reportSections(), logo: REPORT_LOGO, confidence: assessConfidence() });
+}
 function download(data, name, type) { const u = URL.createObjectURL(new Blob([data], { type })), a = document.createElement("a"); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); }
 
 // ---------------------------------------------------------------------------
@@ -673,6 +669,7 @@ async function generateEvidence() {
       files.push({ path: "fuentes/osint-adicional.json", content: JSON.stringify(report.osint || {}, null, 2), mediaType: "application/json", description: "IDs de analítica/seguimiento, direcciones de criptomonedas, IBAN y contactos extraídos del documento principal. Los contactos 'highConfidence' proceden de enlaces explícitos (mailto:/tel:/wa.me/t.me); 'patternMatched' son coincidencias de patrón en texto libre y requieren corroboración adicional." });
     }
     if (selected.results) {
+      files.push({ path: "resultados/indicadores.csv", content: indicatorCsv(currentRows(), report), mediaType: "text/csv", description: "Indicadores de proveedor con prioridad y procedencia." });
       files.push({ path: "resultados/informe.txt", content: investigatorReport(), mediaType: "text/plain", description: "Informe interpretado en texto plano." });
       files.push({ path: "resultados/informe.html", content: investigatorHtmlReport(), mediaType: "text/html", description: "Informe interpretado en HTML." });
       files.push({ path: "resultados/resultados.json", content: JSON.stringify({ classifications: classifications(), monetizationLeads: monetizationLeads(), acquisitionMode: report.acquisitionMode || "unknown", conclusionHtml: $("assessment").innerHTML, providerFindings: report.providerFindings || [], osint: report.osint || null, virusTotal: report.virusTotal || null }, null, 2), mediaType: "application/json", description: "Resultados estructurados, IDs prioritarias para investigar al beneficiario, matriz por proveedor y conclusión." });
@@ -719,7 +716,7 @@ async function generateEvidence() {
     }
 
     const manifest = buildEvidenceManifest({ ...manifestFields, hashedFiles });
-    const { manifestText, manifestBytes, manifestSha256Text } = await finalizeManifest(manifest);
+    const { manifestBytes, manifestSha256Text } = await finalizeManifest(manifest);
 
     const entries = hashedFiles.map(f => ({ path: `evidencia/${f.path}`, bytes: f.bytes }));
     entries.push({ path: "evidencia/manifest.json", bytes: manifestBytes });
@@ -730,8 +727,7 @@ async function generateEvidence() {
     const fileName = timestampedFileName(`RASTRO-ADS-evidencia_${host}`, "zip", new Date());
     download(zipBytes, fileName, "application/zip");
 
-    setEvidenceStatus(`Paquete generado: ${fileName}. SHA-256 del ZIP: ${zipHash.slice(0, 16)}…`, "ok");
-    void manifestText; // el texto también queda embebido en el ZIP (evidencia/manifest.json)
+    setEvidenceStatus(`Paquete generado: ${fileName}. SHA-256 del ZIP: ${zipHash}`, "ok");
   } catch (e) {
     setEvidenceStatus(`No se pudo generar el paquete: ${e.message}`, "bad");
   } finally { $("genEvidence").disabled = false; }
@@ -823,7 +819,11 @@ $("clearKey").onclick = clearKey;
 $("queryVt").onclick = queryVt;
 $("genEvidence").onclick = generateEvidence;
 $("runVerify").onclick = runVerification;
-$("exportTxt").onclick = () => download(investigatorReport(), "RASTRO-ADS-informe.txt", "text/plain;charset=utf-8");
-$("exportHtml").onclick = () => download(investigatorHtmlReport(), "RASTRO-ADS-informe.html", "text/html;charset=utf-8");
+function reportName(ext) {
+  return timestampedFileName("RASTRO-ADS_" + new URL(report.page.url).hostname, ext, new Date(report.analyzedAt));
+}
+$("exportCsv").onclick = () => download(indicatorCsv(currentRows(), report), reportName("csv"), "text/csv;charset=utf-8");
+$("exportTxt").onclick = () => download(investigatorReport(), reportName("txt"), "text/plain;charset=utf-8");
+$("exportHtml").onclick = () => download(investigatorHtmlReport(), reportName("html"), "text/html;charset=utf-8");
 
 initMode();

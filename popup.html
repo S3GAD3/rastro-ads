@@ -1,20 +1,21 @@
 <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RASTRO-ADS</title><link rel="stylesheet" href="styles.css"></head><body>
-<header><img src="assets/rastro-logo.jpg" alt="RASTRO"><div><h1>RASTRO-ADS</h1><p>ANÁLISIS DE MONETIZACIÓN PUBLICITARIA</p></div></header>
+<header><img src="assets/rastro-ads.jpg" alt="RASTRO"><div><h1>RASTRO-ADS</h1><p>ANÁLISIS DE MONETIZACIÓN PUBLICITARIA</p></div></header>
 <div class="modebar">
   <div class="modebar-left">
-    <label class="modelabel">Modo:</label>
+    <label for="workMode" class="modelabel">Modo:</label>
     <select id="workMode"><option value="ephemeral">Efímero (recomendado)</option><option value="session">Sesión</option></select>
   </div>
   <button id="newInvestigation" class="ghost" title="Borra los datos de la investigación actual y empieza de nuevo">Nueva investigación</button>
-  <span class="ver-badge">v0.7.0</span>
+  <span class="ver-badge">v0.8.0</span>
 </div>
 <nav><button class="tab active" data-view="summary">Resumen</button><button class="tab" data-view="attribution">Atribución</button><button class="tab" data-view="chain">ads.txt</button><button class="tab" data-view="osint">OSINT</button><button class="tab" data-view="vt">VirusTotal</button><button class="tab" data-view="evidence">Evidencia</button><button class="tab authority-tab" data-view="official">Oficial</button></nav>
 <main>
-  <section id="state" class="notice">Pulse «Analizar» para iniciar un análisis pasivo (o «Recargar y capturar» si el anuncio se carga después).</section>
+  <section role="status" id="state" class="notice">Pulse «Analizar» para iniciar un análisis pasivo (o «Recargar y capturar» si el anuncio se carga después).</section>
   <section id="summary" class="view active">
     <div class="target"><span>OBJETIVO</span><strong id="target">—</strong></div>
     <div class="metrics"><div><b id="mObserved">0</b><span>Observados</span></div><div><b id="mDirect">0</b><span>Google directos</span></div><div><b id="mReseller">0</b><span>Google reseller</span></div></div>
     <div class="card conclusion"><h2>Conclusión para el investigador</h2><div id="assessment" class="empty">Análisis pendiente.</div></div>
+    <div class="card" id="coverageCard" hidden><h2>Cobertura de la adquisición</h2><div id="coverage"></div></div>
     <div class="card guide"><h2>Cómo leer los datos</h2><div class="definition"><b>pub-ID</b><span>Identificador técnico de una cuenta de editor de Google. Por sí solo no revela la persona, el banco ni quién cobró.</span></div><div class="definition"><b>Observado</b><span>Apareció realmente en el código o tráfico de esta carga.</span></div><div class="definition"><b>DIRECT</b><span>El dominio declara relación directa con esa cuenta. No prueba que estuviese activa en esta visita.</span></div><div class="definition"><b>RESELLER</b><span>Intermediario autorizado para vender inventario. No debe atribuirse como propietario, editor ni beneficiario del pago.</span></div><div class="definition"><b>sellers.json</b><span>Registro público del sistema publicitario con nombre, dominio y tipo de vendedor declarados para una cuenta.</span></div><div class="definition"><b>OWNERDOMAIN</b><span>Dominio empresarial que el propio ads.txt declara como propietario del inventario.</span></div><div class="definition"><b>MANAGERDOMAIN</b><span>Dominio de la entidad que declara gestionar las cuentas publicitarias del sitio.</span></div></div>
     <div class="card"><h2>Tecnologías detectadas</h2><div id="tech" class="chips empty">No analizado.</div></div>
   </section>
@@ -37,7 +38,7 @@
   <section id="osint" class="view">
     <div class="card priority"><h2>Matriz de identificadores por proveedor</h2><p class="help">Cada hallazgo conserva su procedencia. «Alta» significa que fue observado en tráfico o corroborado por más de una fuente; no equivale a atribución personal.</p><div id="providerFindings" class="empty">No analizado.</div></div>
     <div class="card"><h2>Indicios OSINT adicionales</h2><p class="help">IDs de analítica, wallets, IBAN y contactos hallados en el documento principal. Útiles como pivote hacia otras webs del mismo actor, incluso sin monetización publicitaria. Siempre requieren corroboración.</p><div id="osintNotice" class="empty">No analizado.</div></div>
-    <div class="card"><h2>IDs de analítica y seguimiento</h2><p class="help">El mismo ID reutilizado en varias webs sospechosas es un indicio de que las controla el mismo actor, aunque no compartan servidor.</p><div id="osintAnalytics" class="empty">No analizado.</div></div>
+    <div class="card"><h2>IDs de analítica y seguimiento</h2><p class="help">Un ID compartido permite comparar sitios. Compruebe si pertenece al editor, a una agencia o a una plantilla común.</p><div id="osintAnalytics" class="empty">No analizado.</div></div>
     <div class="card"><h2>Criptomonedas e IBAN</h2><div id="osintWallets" class="empty">No analizado.</div></div>
     <div class="card priority"><h2>Contactos — alta confianza</h2><p class="help">Enlaces de acción explícitos (mailto:, tel:, wa.me, t.me) que el propio sitio declaró como su canal de contacto.</p><div id="osintContactsHigh" class="empty">No analizado.</div></div>
     <div class="card"><h2>Contactos — por patrón</h2><p class="help">Coincidencias de texto libre; pueden ser ejemplos, datos de terceros citados en el contenido, o falsos positivos.</p><div id="osintContactsPattern" class="empty">No analizado.</div></div>
@@ -91,6 +92,6 @@
     <div class="official-links"><a href="https://policies.google.com/terms/information-requests?hl=es" target="_blank" rel="noopener noreferrer">Política oficial de Google</a><a href="https://support.google.com/transparencyreport/answer/9713961?hl=es" target="_blank" rel="noopener noreferrer">Sistema para organismos verificados</a></div>
   </section>
 </main>
-<footer><button id="capture" class="capture">Recargar y capturar</button><button id="analyze" class="primary">Analizar</button><button id="exportTxt" disabled>TXT</button><button id="exportHtml" disabled>HTML</button></footer>
+<footer><button id="capture" class="capture">Recargar y capturar</button><button id="analyze" class="primary">Analizar</button><button id="exportTxt" disabled>TXT</button><button id="exportHtml" disabled>HTML</button><button id="exportCsv" title="Matriz de indicadores y procedencia para hoja de cálculo" disabled>CSV</button></footer>
 <script type="module" src="popup.js"></script>
 </body></html>
